@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <title>Turbo Racer - Mobile</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <style>
+        :root {
+            --primary: #00e676;
+            --danger: #ff1744;
+            --dark: #212121;
+        }
+        body {
+            margin: 0;
+            background: #1a1a1a;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            color: white;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            touch-action: none;
+        }
+        #ui-container {
+            position: relative;
+            box-shadow: 0 0 50px rgba(0,0,0,0.5);
+            border-radius: 10px;
+            overflow: hidden;
+        }
+        .stats {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            background: rgba(0,0,0,0.6);
+            padding: 5px 15px;
+            border-radius: 20px;
+            font-weight: bold;
+            pointer-events: none;
+            z-index: 10;
+        }
+        .speed-meter {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            background: rgba(0,0,0,0.6);
+            padding: 5px 15px;
+            border-radius: 20px;
+            color: #ffeb3b;
+            font-size: 0.8rem;
+            z-index: 10;
+        }
+        canvas {
+            background: #333;
+            display: block;
+        }
+        #overlay {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.8);
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            z-index: 20;
+            text-align: center;
+        }
+        button {
+            background: var(--primary);
+            border: none;
+            padding: 12px 30px;
+            color: #000;
+            font-weight: bold;
+            border-radius: 5px;
+            margin-top: 20px;
+            cursor: pointer;
+            text-transform: uppercase;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui-container">
+        <div class="stats">SCORE: <span id="scoreText">0</span></div>
+        <div class="speed-meter">SPEED: <span id="speedText">1.0</span>x</div>
+        
+        <div id="overlay">
+            <h1 style="color: var(--danger); margin: 0;">CRASHED!</h1>
+            <p>Final Score: <span id="finalScore">0</span></p>
+            <button onclick="resetGame()">Main Lagi</button>
+        </div>
+
+        <canvas id="game"></canvas>
+    </div>
+
+    <p style="font-size: 0.8rem; color: #777; margin-top: 10px;">Geser layar untuk mengendalikan mobil</p>
+
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+const scoreText = document.getElementById("scoreText");
+const finalScore = document.getElementById("finalScore");
+const speedText = document.getElementById("speedText");
+const overlay = document.getElementById("overlay");
+
+// Konfigurasi Responsif
+// Menghapus deklarasi ganda jika script dimuat ulang atau ada konflik namespace
+const GAME_W = Math.min(window.innerWidth - 20, 360);
+const GAME_H = Math.min(window.innerHeight - 100, 600);
+canvas.width = GAME_W;
+canvas.height = GAME_H;
+
+let score = 0;
+let gameActive = true;
+let roadOffset = 0;
+let baseSpeed = 5;
+let speedMultiplier = 1;
+let enemies = [];
+
+let player = {
+    x: GAME_W / 2 - 20,
+    y: GAME_H - 100,
+    w: 40,
+    h: 75,
+    targetX: GAME_W / 2 - 20
+};
+
+// Spawn logic
+let lastSpawn = 0;
+const spawnInterval = 1500;
+
+function drawRoad() {
+    // Bahu jalan
+    ctx.fillStyle = "#2e7d32";
+    ctx.fillRect(0, 0, GAME_W, GAME_H);
+    
+    // Aspal
+    ctx.fillStyle = "#333";
+    ctx.fillRect(40, 0, GAME_W - 80, GAME_H);
+
+    // Garis Pinggir
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(45, 0, 5, GAME_H);
+    ctx.fillRect(GAME_W - 50, 0, 5, GAME_H);
+
+    // Marka Tengah Putus-putus
+    ctx.save();
+    ctx.strokeStyle = "rgba(255,255,255,0.7)";
+    ctx.lineWidth = 4;
+    ctx.setLineDash([30, 30]);
+    ctx.lineDashOffset = -roadOffset;
+    ctx.beginPath();
+    ctx.moveTo(GAME_W / 2, 0);
+    ctx.lineTo(GAME_W / 2, GAME_H);
+    ctx.stroke();
+    ctx.restore();
+}
+
+function drawCar(x, y, w, h, color, isPlayer = false) {
+    ctx.save();
+    
+    // Bayangan
+    ctx.fillStyle = "rgba(0,0,0,0.3)";
+    ctx.fillRect(x + 4, y + 4, w, h);
+
+    // Body
+    ctx.fillStyle = color;
+    roundRect(ctx, x, y, w, h, 8, true);
+
+    // Atap / Kaca
+    ctx.fillStyle = "#1a1a1a";
+    ctx.fillRect(x + 5, y + 20, w - 10, 25);
+    ctx.fillStyle = "#4fc3f7";
+    ctx.fillRect(x + 8, y + 22, w - 16, 12); // Kaca Depan
+
+    // Lampu Depan
+    ctx.fillStyle = "#fff59d";
+    ctx.fillRect(x + 5, y + 2, 8, 4);
+    ctx.fillRect(x + w - 13, y + 2, 8, 4);
+
+    // Lampu Belakang
+    ctx.fillStyle = "#c62828";
+    ctx.fillRect(x + 5, y + h - 5, 8, 3);
+    ctx.fillRect(x + w - 13, y + h - 5, 8, 3);
+
+    // Detail Spoiler jika pemain
+    if(isPlayer) {
+        ctx.fillStyle = color;
+        ctx.fillRect(x - 2, y + h - 10, w + 4, 5);
+    }
+
+    ctx.restore();
+}
+
+function roundRect(ctx, x, y, width, height, radius, fill) {
+    ctx.beginPath();
+    ctx.moveTo(x + radius, y);
+    ctx.lineTo(x + width - radius, y);
+    ctx.quadraticCurveTo(x + width, y, x + width, y + radius);
+    ctx.lineTo(x + width, y + height - radius);
+    ctx.quadraticCurveTo(x + width, y + height, x + width - radius, y + height);
+    ctx.lineTo(x + radius, y + height);
+    ctx.quadraticCurveTo(x, y + height, x, y + height - radius);
+    ctx.lineTo(x, y + radius);
+    ctx.quadraticCurveTo(x, y, x + radius, y);
+    ctx.closePath();
+    if (fill) ctx.fill();
+}
+
+function spawnEnemy() {
+    const lanes = [60, GAME_W/2 - 20, GAME_W - 100];
+    const lane = lanes[Math.floor(Math.random() * lanes.length)];
+    
+    enemies.push({
+        x: lane,
+        y: -100,
+        w: 40,
+        h: 75,
+        speed: (2 + Math.random() * 3) * speedMultiplier,
+        color: ["#e53935", "#1e88e5", "#fbc02d", "#8e24aa"][Math.floor(Math.random()*4)]
+    });
+}
+
+function update(time) {
+    if (!gameActive) return;
+
+    speedMultiplier = 1 + (score / 10000);
+    let currentSpeed = baseSpeed * speedMultiplier;
+
+    ctx.clearRect(0, 0, GAME_W, GAME_H);
+    drawRoad();
+
+    player.x += (player.targetX - player.x) * 0.2;
+
+    drawCar(player.x, player.y, player.w, player.h, "#00e676", true);
+
+    if (time - lastSpawn > spawnInterval / speedMultiplier) {
+        spawnEnemy();
+        lastSpawn = time;
+    }
+
+    enemies.forEach((e) => {
+        e.y += e.speed;
+        drawCar(e.x, e.y, e.w, e.h, e.color);
+
+        if (
+            player.x < e.x + e.w - 5 &&
+            player.x + player.w > e.x + 5 &&
+            player.y < e.y + e.h - 5 &&
+            player.y + player.h > e.y + 5
+        ) {
+            endGame();
+        }
+    });
+
+    enemies = enemies.filter(e => e.y < GAME_H + 100);
+
+    roadOffset += currentSpeed;
+    score += Math.floor(currentSpeed);
+    
+    scoreText.innerText = score.toLocaleString('id-ID');
+    speedText.innerText = speedMultiplier.toFixed(1);
+
+    requestAnimationFrame(update);
+}
+
+function endGame() {
+    gameActive = false;
+    overlay.style.display = "flex";
+    finalScore.innerText = score.toLocaleString('id-ID');
+}
+
+function resetGame() {
+    score = 0;
+    enemies = [];
+    speedMultiplier = 1;
+    gameActive = true;
+    overlay.style.display = "none";
+    player.x = GAME_W / 2 - 20;
+    player.targetX = GAME_W / 2 - 20;
+    requestAnimationFrame(update);
+}
+
+function handleMove(e) {
+    let clientX = e.touches ? e.touches[0].clientX : e.clientX;
+    let rect = canvas.getBoundingClientRect();
+    let x = clientX - rect.left - player.w / 2;
+    
+    player.targetX = Math.max(45, Math.min(GAME_W - 45 - player.w, x));
+}
+
+canvas.addEventListener("touchstart", (e) => { e.preventDefault(); handleMove(e); }, {passive: false});
+canvas.addEventListener("touchmove", (e) => { e.preventDefault(); handleMove(e); }, {passive: false});
+canvas.addEventListener("mousemove", handleMove);
+
+requestAnimationFrame(update);
+</script>
+
+</body>
+</html>
